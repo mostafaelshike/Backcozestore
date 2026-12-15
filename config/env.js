@@ -5,10 +5,19 @@ const jwtSecret = process.env.JWT_SECRET;
 const mongoUri = process.env.MONGO_URI;
 const redisUrl = process.env.REDIS_URL;
 const configuredCorsOrigins = process.env.CORS_ORIGINS;
-const corsOrigins = (configuredCorsOrigins || 'http://localhost:4200,http://localhost:4201,http://localhost:55086,https://coza-store-front.vercel.app')
+const corsOrigins = (configuredCorsOrigins || 'http://localhost:4200,http://localhost:4201,http://localhost:55086')
   .split(',')
   .map(origin => origin.trim())
   .filter(Boolean);
+
+for (const productionOrigin of [
+  'https://coza-store-front.vercel.app',
+  'https://dashbordcozastore.vercel.app'
+]) {
+  if (!corsOrigins.includes(productionOrigin)) {
+    corsOrigins.push(productionOrigin);
+  }
+}
 
 if (!mongoUri) {
   throw new Error('MONGO_URI must be configured.');
