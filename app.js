@@ -77,15 +77,12 @@ async function startServer() {
   await connectDatabase();
   await connectRedis();
 
-  const server = app.listen(config.port, '0.0.0.0', () => {
-    console.log(`Backend listening on port ${config.port}.`);
-  });
+  const server = app.listen(config.port, '0.0.0.0');
   server.requestTimeout = 30000;
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 5000;
 
-  const shutdown = async signal => {
-    console.log(`Received ${signal}; shutting down.`);
+  const shutdown = async () => {
     server.close(async error => {
       if (error) {
         console.error('HTTP server shutdown failed:', error.name);

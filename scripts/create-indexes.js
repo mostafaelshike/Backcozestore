@@ -43,7 +43,6 @@ async function createIndexes() {
 
     for (const model of [Product, User, Order, IdempotencyRecord]) {
       await model.createIndexes();
-      console.log(`Indexes ensured for ${model.modelName}.`);
     }
   } finally {
     await mongoose.connection.close();
