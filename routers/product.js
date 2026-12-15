@@ -1,135 +1,90 @@
 const express = require('express');
-const router = express.Router();
+const fs = require('node:fs/promises');
 const multer = require('multer');
-const asynchandler = require('express-async-handler');
-const Product = require('../models/Product');
-const { verifyAdmin } = require('../middleware/auth');
-const cloudinary = require("cloudinary").v2;
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const productController = require('../controllers/product.controller');
+const { verifyToken, verifyAdmin } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const AppError = require('../utils/AppError');
+const {
+  createProductSchema,
+  updateProductSchema,
+  productQuerySchema,
+  idParamsSchema
+} = require('../validators/product.validation');
 
-// ───────────────── Cloudinary Config ─────────────────
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET
-});
-
-// ───────────────── Multer Memory Storage ─────────────────
-const storage = multer.memoryStorage();
-
+const router = express.Router();
 const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 }
+  storage: multer.diskStorage({
+    destination: process.env.UPLOAD_TEMP_DIR || os.tmpdir(),
+    filename(req, file, callback) {
+      callback(null, `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`);
+    }
+  }),
+  limits: {
+    fileSize: 4 * 1024 * 1024,
+    files: 5,
+    fields: 12,
+    fieldSize: 16 * 1024
+  },
+  fileFilter(req, file, callback) {
+    const imageExtension = /\.(?:avif|bmp|gif|heic|heif|ico|jpe?g|png|tiff?|webp)$/i.test(file.originalname);
+    if (!file.mimetype.startsWith('image/') && !imageExtension) {
+      return callback(new AppError(400, 'Only valid image files are accepted.'));
+    }
+    callback(null, true);
+  }
 });
 
-// ───────────────── Upload Helper ─────────────────
-const uploadToCloudinary = (buffer) => {
-  return new Promise((resolve, reject) => {
-    cloudinary.uploader.upload_stream(
-      {
-        folder: 'coze_store',
-        transformation: [{ width: 800, height: 800, crop: 'limit' }]
-      },
-      (err, result) => {
-        if (err) return reject(err);
-        resolve(result);
-      }
-    ).end(buffer);
-  });
-};
+async function limitTotalUploadSize(req, res, next) {
+  const files = req.files || [];
+  const totalSize = files.reduce((total, file) => total + file.size, 0);
 
-// =====================================================
-// CREATE PRODUCT
-// =====================================================
-router.post('/', verifyAdmin, upload.array('images', 5), asynchandler(async (req, res) => {
-
-  const { name, description, price, category } = req.body;
-
-  if (!name || !price || !category) {
-    return res.status(400).json({ message: "name, price, category required" });
+  if (totalSize <= 4 * 1024 * 1024) {
+    return next();
   }
 
-  if (!req.files || req.files.length === 0) {
-    return res.status(400).json({ message: "At least one image required" });
-  }
+  await Promise.all(files.map(file => fs.rm(file.path, { force: true })));
+  next(new AppError(413, 'The total image upload size must not exceed 4 MiB.'));
+}
 
-  const uploads = await Promise.all(
-    req.files.map(file => uploadToCloudinary(file.buffer))
-  );
-
-  const imageUrls = uploads.map(r => r.secure_url);
-
-  const product = await Product.create({
-    name,
-    description,
-    price,
-    category,
-    images: imageUrls
-  });
-
-  res.status(201).json(product);
-}));
-
-// =====================================================
-// GET ALL PRODUCTS
-// =====================================================
-router.get('/', asynchandler(async (req, res) => {
-  const products = await Product.find().sort({ createdAt: -1 });
-  res.json(products);
-}));
-
-// =====================================================
-// GET PRODUCT BY ID
-// =====================================================
-router.get('/:id', asynchandler(async (req, res) => {
-  const product = await Product.findById(req.params.id);
-  if (!product) return res.status(404).json({ message: "Product not found" });
-  res.json(product);
-}));
-
-// =====================================================
-// UPDATE PRODUCT  ✅ FIXED
-// =====================================================
-router.put('/:id', verifyAdmin, upload.array('images', 5), asynchandler(async (req, res) => {
-  const product = await Product.findById(req.params.id);
-  if (!product) return res.status(404).json({ message: "Product not found" });
-
-  let updatedImages = [];
-
-  // رفع الصور الجديدة
-  if (req.files && req.files.length > 0) {
-    const uploads = await Promise.all(
-      req.files.map(file => uploadToCloudinary(file.buffer))
-    );
-    updatedImages.push(...uploads.map(r => r.secure_url));
-  }
-
-  // إضافة الصور القديمة
-  if (req.body.existingImages) {
-    const oldImages = JSON.parse(req.body.existingImages);
-    updatedImages.push(...oldImages);
-  }
-
-  // تحديث بيانات المنتج
-  product.name = req.body.name || product.name;
-  product.description = req.body.description || product.description;
-  product.price = req.body.price || product.price;
-  product.category = req.body.category || product.category;
-  product.sectionType = req.body.sectionType || product.sectionType;
-  product.sizes = req.body.sizes || product.sizes;
-  product.images = updatedImages;
-
-  await product.save();
-  res.json(product);
-}));
-
-
-// =====================================================
-// DELETE PRODUCT
-// =====================================================
-router.delete('/:id', verifyAdmin, asynchandler(async (req, res) => {
-  const product = await Product.findByIdAndDelete(req.params.id);
-  if (!product) return res.status(404).json({ message: "Product not found" });
-  res.json({ message: "Product deleted" });
-}));
+router.get(
+  '/',
+  validate({ query: productQuerySchema }),
+  productController.listProducts
+);
+router.get(
+  '/:id',
+  validate({ params: idParamsSchema }),
+  productController.getProduct
+);
+router.post(
+  '/',
+  verifyToken,
+  verifyAdmin,
+  upload.array('images', 5),
+  limitTotalUploadSize,
+  validate({ body: createProductSchema }),
+  productController.createProduct
+);
+router.put(
+  '/:id',
+  verifyToken,
+  verifyAdmin,
+  validate({ params: idParamsSchema }),
+  upload.array('images', 5),
+  limitTotalUploadSize,
+  validate({ body: updateProductSchema }),
+  productController.updateProduct
+);
+router.delete(
+  '/:id',
+  verifyToken,
+  verifyAdmin,
+  validate({ params: idParamsSchema }),
+  productController.deleteProduct
+);
 
 module.exports = router;
