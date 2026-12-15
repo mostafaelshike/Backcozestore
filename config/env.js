@@ -18,14 +18,6 @@ if (!jwtSecret || jwtSecret.length < 32) {
   throw new Error('JWT_SECRET must be configured with at least 32 characters.');
 }
 
-if (isProduction && !redisUrl) {
-  throw new Error('REDIS_URL is required in production for shared caching and rate limiting.');
-}
-
-if (isProduction && (!configuredCorsOrigins || corsOrigins.length === 0)) {
-  throw new Error('CORS_ORIGINS must contain at least one production frontend origin.');
-}
-
 for (const origin of corsOrigins) {
   let parsedOrigin;
   try {
